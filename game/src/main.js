@@ -7,8 +7,8 @@
 // for a screenshot.
 import { CFG } from './config.js';
 import { makeRng } from './rng.js';
-import { createGame, EVENT_COLUMN_CLEAR, EVENT_INVALID, EVENT_LEVEL, EVENT_OVER, EVENT_TICK, EVENT_VALID, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './game.js';
-import { ACTION_BACKSPACE, ACTION_CLEAR, ACTION_CONFIRM, ACTION_MUTE, ACTION_SUBMIT, createInput } from './input.js';
+import { createGame, EVENT_COLUMN_CLEAR, EVENT_FEVER, EVENT_FREEZE, EVENT_INVALID, EVENT_LEVEL, EVENT_MISSION, EVENT_OVER, EVENT_TICK, EVENT_VALID, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './game.js';
+import { ACTION_BACKSPACE, ACTION_CLEAR, ACTION_CONFIRM, ACTION_MUTE, ACTION_SHUFFLE, ACTION_SUBMIT, createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createRenderer } from './render.js';
 import { stageShot } from './shots.js';
@@ -112,13 +112,36 @@ function runGame() {
       const oy = (rect.height - CFG.H * scale) / 2;
       const lx = (click.x - ox) / scale;
       const ly = (click.y - oy) / scale;
-      const tile = game.board.tileAt(lx, ly);
-      if (tile && !tile.matched && tile.state !== 'popping') {
-        if (game.typeLetter(tile.letter)) audio.key();
+      const btn = CFG.SHUFFLE_BTN;
+      if (lx >= btn.x && lx <= btn.x + btn.w && ly >= btn.y && ly <= btn.y + btn.h) {
+        if (game.shuffle()) audio.shuffle();
+      } else {
+        const tile = game.board.tileAt(lx, ly);
+        if (tile && !tile.matched && tile.state !== 'popping') {
+          if (tile.kind === 'wild' && tile.letter === '★') {
+            // Clicking a wild tile never consumes it — show the hint instead.
+            game.hintWild(tile);
+          } else if (game.typeLetter(tile.letter)) {
+            audio.key();
+          }
+        }
       }
     }
     if (actions & ACTION_BACKSPACE) game.backspace();
     if (actions & ACTION_CLEAR) game.clearWord();
+    // S shuffles when it cannot be typed as a letter (no S tile on the board);
+    // otherwise it types the letter S — otherwise words starting with S, like
+    // the STORM mission, could never be typed. The shuffle button always shuffles.
+    if (actions & ACTION_SHUFFLE) {
+      if (game.state.word.length > 0) {
+        // Mid-word, S is a letter (no tile: typeLetter gives the soft shake cue).
+        if (game.typeLetter('S')) audio.key();
+      } else if (game.board.findTile('S') || game.board.findWild()) {
+        if (game.typeLetter('S')) audio.key();
+      } else if (game.shuffle()) {
+        audio.shuffle();
+      }
+    }
     if (actions & ACTION_SUBMIT) {
       const nowMs = performance.now();
       const events = game.submitWord(nowMs);
@@ -126,6 +149,9 @@ function runGame() {
         audio.chime(game.state.words[0]?.word.length ?? 3);
         audio.pop();
         announce(`Word accepted. Score ${game.state.score}.`);
+        if (events & EVENT_MISSION) audio.mission();
+        if (events & EVENT_FREEZE) audio.freeze();
+        if (events & EVENT_FEVER) audio.fever();
         if (events & EVENT_COLUMN_CLEAR) audio.fanfare();
         if (events & EVENT_LEVEL) audio.levelUp();
       } else if (events & EVENT_INVALID) {

@@ -2,7 +2,7 @@
 // The board owns the tiles; this module owns the rules and the numbers.
 import { CFG } from './config.js';
 import { createBoard } from './board.js';
-import { isWord, letterValue, wordBaseValue } from './words.js';
+import { isWord, letterValue, MISSION_WORDS } from './words.js';
 import { makeRng } from './rng.js';
 
 export const SCREEN_TITLE = 'title';
@@ -16,6 +16,9 @@ export const EVENT_LEVEL = 4;
 export const EVENT_COLUMN_CLEAR = 8;
 export const EVENT_OVER = 16;
 export const EVENT_TICK = 32;
+export const EVENT_MISSION = 64;
+export const EVENT_FREEZE = 128;
+export const EVENT_FEVER = 256;
 
 export function createGame(seed) {
   const rng = makeRng(seed);
@@ -43,6 +46,12 @@ export function createGame(seed) {
     frozen: false, // screenshot mode: no timers, no spawning
     elapsed: 0,
     best: 0,
+    // Missions: 3 target words per level, drawn from the curated list.
+    missions: [], // {word, done}
+    missionsDone: 0, // total completed across the whole round
+    freezeT: 0, // seconds of rain freeze left (freeze tiles)
+    feverT: 0, // seconds of fever left (word points x2)
+    shufflesLeft: CFG.SHUFFLES_PER_LEVEL,
   };
 
   function levelRain() {
@@ -56,6 +65,28 @@ export function createGame(seed) {
 
   function setBanner(text, sub, color, life = 1.6) {
     state.banner = { text, sub: sub || '', life, color: color || '#ffd166' };
+  }
+
+  /** Draw 3 fresh mission words (no repeats within the level) and bias spawns. */
+  function pickMissions() {
+    const pool = MISSION_WORDS.slice();
+    const picked = [];
+    while (picked.length < CFG.MISSIONS_PER_LEVEL && pool.length > 0) {
+      const i = Math.floor(rng() * pool.length);
+      picked.push(pool.splice(i, 1)[0]);
+    }
+    state.missions = picked.map((word) => ({ word, done: false }));
+    board.setMissionLetters(picked.join('').split(''));
+  }
+
+  /** Central level-up: faster rain, fresh missions, a fresh shuffle. */
+  function levelUp(bannerText) {
+    state.level += 1;
+    levelRain();
+    pickMissions();
+    state.shufflesLeft = CFG.SHUFFLES_PER_LEVEL;
+    setBanner(bannerText || `LEVEL ${state.level}`, 'The rain falls faster!', '#ffd166', 1.6);
+    return EVENT_LEVEL;
   }
 
   function reset() {
@@ -77,6 +108,11 @@ export function createGame(seed) {
     state.lastValidAt = -Infinity;
     state.overReason = '';
     state.elapsed = 0;
+    state.missionsDone = 0;
+    state.freezeT = 0;
+    state.feverT = 0;
+    state.shufflesLeft = CFG.SHUFFLES_PER_LEVEL;
+    pickMissions();
     levelRain();
   }
 
@@ -96,13 +132,27 @@ export function createGame(seed) {
     if (state.score > state.best) state.best = state.score;
   }
 
-  /** Type one letter: light up a matching tile, or ignore it (with a soft shake cue). */
+  /** A wild tile that was assigned a letter goes back to ★, value 1. */
+  function revertWild(tile) {
+    if (tile && tile.kind === 'wild') {
+      tile.letter = '★';
+      tile.value = 1;
+    }
+  }
+
+  /** Type one letter: light up a matching tile, or a wild tile, or ignore it. */
   function typeLetter(ch) {
     if (state.screen !== SCREEN_PLAY) return false;
-    const tile = board.findTile(ch);
+    let tile = board.findTile(ch);
     if (!tile) {
-      state.shake = 0.12;
-      return false;
+      // No exact tile: consume a wild tile (resting first) and assign it.
+      tile = board.findWild();
+      if (!tile) {
+        state.shake = 0.12;
+        return false;
+      }
+      tile.letter = ch;
+      tile.value = letterValue(ch);
     }
     tile.matched = true;
     state.matched.push(tile);
@@ -113,15 +163,52 @@ export function createGame(seed) {
   function backspace() {
     if (state.screen !== SCREEN_PLAY || state.word.length === 0) return;
     const tile = state.matched.pop();
-    if (tile) tile.matched = false;
+    if (tile) {
+      tile.matched = false;
+      revertWild(tile);
+    }
     state.word = state.word.slice(0, -1);
   }
 
   function clearWord() {
     if (state.screen !== SCREEN_PLAY) return;
-    for (const t of state.matched) t.matched = false;
+    for (const t of state.matched) {
+      t.matched = false;
+      revertWild(t);
+    }
     state.matched = [];
     state.word = '';
+  }
+
+  /** Floating hint when a wild tile is clicked (it is not consumed by clicks). */
+  function hintWild(tile) {
+    if (!tile) return;
+    const x = tile.col * (CFG.TILE + CFG.GAP) + 341 + CFG.TILE / 2;
+    board.floats.push({
+      x, y: tile.y - 10, text: '★ is wild — type any letter',
+      life: 1.4, color: '#c9a7ff', size: 22,
+    });
+  }
+
+  /** Re-deal the letters of resting tiles. Once per level. */
+  function shuffle() {
+    if (state.screen !== SCREEN_PLAY) return false;
+    if (state.shufflesLeft <= 0) {
+      state.shake = 0.25;
+      board.floats.push({
+        x: CFG.W / 2, y: 300, text: 'No shuffles — finish the missions to level up',
+        life: 1.6, color: '#ffb3c0', size: 24,
+      });
+      return false;
+    }
+    clearWord();
+    board.shuffleResting();
+    state.shufflesLeft -= 1;
+    board.floats.push({
+      x: CFG.W / 2, y: 300, text: 'SHUFFLED!',
+      life: 1.2, color: '#7ef0c1', size: 32,
+    });
+    return true;
   }
 
   function submitWord(nowMs) {
@@ -130,6 +217,7 @@ export function createGame(seed) {
     if (word.length < CFG.MIN_WORD || !isWord(word)) {
       state.shake = 0.35;
       state.combo = 1;
+      state.feverT = 0; // an invalid word ends fever
       clearWord();
       return EVENT_INVALID;
     }
@@ -142,9 +230,13 @@ export function createGame(seed) {
     state.bestCombo = Math.max(state.bestCombo, state.combo);
     state.lastValidAt = nowMs;
 
-    const base = wordBaseValue(word);
+    // Score from the matched tiles' actual values (gold tiles are already doubled).
+    const tiles = state.matched.slice();
+    const base = tiles.reduce((s, t) => s + t.value, 0);
     const lenBonus = CFG.LENGTH_BONUS[word.length] || 3;
-    const points = Math.round(base * lenBonus) * state.combo;
+    const feverActive = state.feverT > 0;
+    let points = Math.round(base * lenBonus) * state.combo;
+    if (feverActive) points *= 2;
     state.score += points;
     state.wordsFound += 1;
     state.words.unshift({ word, points });
@@ -155,32 +247,79 @@ export function createGame(seed) {
       state.bestWord = word;
     }
 
-    const tiles = state.matched.slice();
+    let events = EVENT_VALID;
+
+    // Fever starts when a valid submit raises the combo to 5+.
+    if (state.combo >= CFG.FEVER_COMBO && state.feverT <= 0) {
+      state.feverT = CFG.FEVER_SECONDS;
+      setBanner('FEVER TIME!', 'every word scores double!', '#ffd166', 1.6);
+      events |= EVENT_FEVER;
+    }
+
+    // Freeze: a word using >= 1 freeze tile stops the rain for 5 s.
+    if (tiles.some((t) => t.kind === 'freeze')) {
+      state.freezeT = CFG.FREEZE_SECONDS;
+      events |= EVENT_FREEZE;
+    }
+
+    // Missions: completing a target word pays +150; all three level up (+500).
+    const mission = state.missions.find((m) => !m.done && m.word === word);
+    if (mission) {
+      mission.done = true;
+      state.missionsDone += 1;
+      state.score += CFG.MISSION_BONUS;
+      board.floats.push({
+        x: CFG.W / 2, y: 260, text: `MISSION +${CFG.MISSION_BONUS}`,
+        life: 1.4, color: '#7ef0c1', size: 32,
+      });
+      // Keep the spawn bias on the letters of the missions still open.
+      board.setMissionLetters(
+        state.missions.filter((m) => !m.done).map((m) => m.word).join('').split(''),
+      );
+      events |= EVENT_MISSION;
+    }
+
+    // Column lengths before the pop, for the danger-clear bonus.
+    const colLen = {};
+    for (const t of tiles) colLen[t.col] = board.columns[t.col].length;
+
     state.matched = [];
     state.word = '';
     const cleared = board.popTiles(tiles, `+${points}`, state.combo >= 3 ? '#7ef0c1' : '#ffd166');
 
-    let events = EVENT_VALID;
     if (cleared.length > 0) {
-      const bonus = CFG.COLUMN_CLEAR_BONUS * cleared.length;
+      let bonus = 0;
+      let danger = false;
+      for (const c of cleared) {
+        if (colLen[c] >= CFG.MAX_STACK - 1) {
+          bonus += CFG.DANGER_CLEAR_BONUS;
+          danger = true;
+        } else {
+          bonus += CFG.COLUMN_CLEAR_BONUS;
+        }
+      }
       state.score += bonus;
       board.floats.push({
-        x: CFG.W / 2, y: 300, text: `COLUMN CLEAR! +${bonus}`,
-        life: 1.4, color: '#7ef0c1', size: 34,
+        x: CFG.W / 2, y: 300,
+        text: danger ? `DANGER CLEAR! +${bonus}` : `COLUMN CLEAR! +${bonus}`,
+        life: 1.4, color: danger ? '#ff8fa3' : '#7ef0c1', size: 34,
       });
       events |= EVENT_COLUMN_CLEAR;
     }
-    if (state.combo >= 3) {
+    if (state.combo >= 3 && !(events & EVENT_FEVER)) {
       setBanner(`COMBO x${state.combo}!`, `${word}  +${points}`, '#7ef0c1', 1.2);
-    } else if (word.length >= 6) {
+    } else if (word.length >= 6 && !(events & EVENT_FEVER)) {
       setBanner(`${word}!`, `+${points} points`, '#ffd166', 1.1);
     }
 
-    // Level up every WORDS_PER_LEVEL valid words.
-    if (state.wordsFound % CFG.WORDS_PER_LEVEL === 0) {
-      state.level += 1;
-      levelRain();
-      setBanner(`LEVEL ${state.level}`, 'The rain falls faster!', '#ffd166', 1.6);
+    // Level up: completing all 3 missions (+500), or every WORDS_PER_LEVEL words
+    // as a fallback so a stalled mission can never soft-lock progression.
+    if (mission && state.missions.every((m) => m.done)) {
+      state.score += CFG.MISSION_ALL_BONUS;
+      levelUp('MISSIONS COMPLETE!');
+      events |= EVENT_LEVEL;
+    } else if (state.wordsFound % CFG.WORDS_PER_LEVEL === 0) {
+      levelUp();
       events |= EVENT_LEVEL;
     }
     return events;
@@ -203,7 +342,9 @@ export function createGame(seed) {
       state.banner.life -= dt;
       if (state.banner.life <= 0) state.banner = null;
     }
-    board.update(dt, false);
+    if (state.freezeT > 0) state.freezeT = Math.max(0, state.freezeT - dt);
+    if (state.feverT > 0) state.feverT = Math.max(0, state.feverT - dt);
+    board.update(dt, false, state.freezeT > 0);
 
     // Last-10-seconds tick.
     let events = EVENT_NONE;
@@ -233,6 +374,8 @@ export function createGame(seed) {
     backspace,
     clearWord,
     submitWord,
+    shuffle,
+    hintWild,
     step,
     setBanner,
     gameOver,

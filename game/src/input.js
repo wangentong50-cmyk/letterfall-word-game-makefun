@@ -6,6 +6,7 @@ export const ACTION_BACKSPACE = 2;
 export const ACTION_CLEAR = 4;
 export const ACTION_CONFIRM = 8; // Enter on title / game-over screens
 export const ACTION_MUTE = 16;
+export const ACTION_SHUFFLE = 32;
 
 export function createInput(canvas) {
   let letters = ''; // queued typed letters, consumed by the game loop
@@ -25,6 +26,8 @@ export function createInput(canvas) {
       event.preventDefault();
     } else if (event.code === 'KeyM') {
       if (!event.repeat) actions |= ACTION_MUTE;
+    } else if (event.code === 'KeyS') {
+      if (!event.repeat) actions |= ACTION_SHUFFLE;
     } else if (/^Key[A-Z]$/.test(event.code) && !event.repeat) {
       letters += event.code.slice(3);
       event.preventDefault();

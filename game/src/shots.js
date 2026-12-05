@@ -56,6 +56,24 @@ function setStats(game, { score, combo, level, timeLeft, wordsFound, words }) {
   if (words) s.words = words;
 }
 
+/** Set missions state for a scene: [word, done] pairs + total completed. */
+function setMissions(game, list, totalDone) {
+  const s = game.state;
+  s.missions = list.map(([word, done]) => ({ word, done }));
+  s.missionsDone = totalDone;
+}
+
+/** Give resting tiles special kinds: [[col, slot, kind], ...]. Gold doubles value. */
+function markKinds(game, specs) {
+  for (const [col, slot, kind] of specs) {
+    const t = game.board.columns[col]?.[slot];
+    if (!t || t.state !== 'rest') continue;
+    t.kind = kind;
+    if (kind === 'gold') t.value *= 2;
+    if (kind === 'wild') { t.letter = '★'; t.value = 1; }
+  }
+}
+
 /** Set `game` to the named scene and return the screen to draw and the best score. */
 export function stageShot(name, game) {
   game.reset();
@@ -66,6 +84,10 @@ export function stageShot(name, game) {
       score: 340, combo: 2, level: 2, timeLeft: 72, wordsFound: 5,
       words: [{ word: 'RAIN', points: 84 }, { word: 'GOLD', points: 96 }, { word: 'SUN', points: 42 }],
     });
+    // Missions panel: 1 of 3 done (RAIN); GARDEN is the open target being typed.
+    setMissions(game, [['RAIN', true], ['GARDEN', false], ['LIGHT', false]], 1);
+    // A gold tile and a freeze tile visible on the board.
+    markKinds(game, [[7, 0, 'gold'], [6, 0, 'freeze']]);
     // Half-type GARDEN: five letters lit, one tile mid-pop beside them.
     for (const ch of 'GARDE') game.typeLetter(ch);
     popOneTile(game, 6, 1);
@@ -76,14 +98,19 @@ export function stageShot(name, game) {
     game.start();
     game.board.placeTiles(seededLayout(game, 'RAINBOW'));
     setStats(game, {
-      score: 1250, combo: 4, level: 3, timeLeft: 54, wordsFound: 11,
+      score: 1250, combo: 5, level: 3, timeLeft: 54, wordsFound: 11,
       words: [{ word: 'RAINBOW', points: 260 }, { word: 'GARDEN', points: 148 }, { word: 'LIGHT', points: 132 }],
     });
+    // FEVER scene: combo x5, fever timer running, missions 2 of 3 done.
+    game.state.feverT = 6.4;
+    game.state.bestCombo = 5;
+    setMissions(game, [['GARDEN', true], ['RAINBOW', true], ['LIGHT', false]], 2);
+    markKinds(game, [[7, 0, 'gold']]);
     for (const ch of 'RAIN') game.typeLetter(ch);
-    game.setBanner('COMBO x4!', 'RAINBOW  +260', '#7ef0c1', 1.2);
+    game.setBanner('FEVER TIME!', 'every word scores double!', '#ffd166', 1.6);
     popOneTile(game, 5, 2);
     popOneTile(game, 7, 1);
-    game.board.floats.push({ x: CFG.W / 2, y: 300, text: '+260', life: 1.1, color: '#7ef0c1', size: 34 });
+    game.board.floats.push({ x: CFG.W / 2, y: 440, text: '+260', life: 1.1, color: '#7ef0c1', size: 34 });
     freeze(game);
     return { screen: SCREEN_PLAY, best: 1250 };
   }
@@ -99,6 +126,7 @@ export function stageShot(name, game) {
     s.bestWord = 'RAINBOW';
     s.bestWordPoints = 260;
     s.bestCombo = 5;
+    s.missionsDone = 7;
     s.overReason = 'time';
     s.screen = SCREEN_OVER;
     freeze(game);

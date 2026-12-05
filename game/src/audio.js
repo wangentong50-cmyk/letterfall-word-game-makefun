@@ -77,6 +77,26 @@ export function createAudio() {
     levelUp() {
       [392, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(f, 0.12, 'square', 0.07, i * 0.05));
     },
+    // Mission complete: bright two-note chime, distinct from the word chime.
+    mission() {
+      tone(1046.5, 0.14, 'sine', 0.16);
+      tone(1567.98, 0.22, 'sine', 0.16, 0.09);
+      noise(0.1, 0.04, 0, 5000);
+    },
+    // Fever starts: fast golden jingle.
+    fever() {
+      [783.99, 1046.5, 1318.5, 1567.98, 2093].forEach((f, i) => tone(f, 0.11, 'triangle', 0.15, i * 0.05));
+    },
+    // Freeze: cold descending tones with a shimmer.
+    freeze() {
+      [1318.5, 1046.5, 783.99].forEach((f, i) => tone(f, 0.18, 'sine', 0.12, i * 0.08));
+      noise(0.25, 0.04, 0, 6000);
+    },
+    // Shuffle: quick rising swish.
+    shuffle() {
+      [440, 587.33, 880].forEach((f, i) => tone(f, 0.07, 'triangle', 0.12, i * 0.04));
+      noise(0.12, 0.05, 0, 3000);
+    },
     // Countdown tick in the last 10 seconds.
     tick() { tone(980, 0.05, 'square', 0.06); },
     // Game over: gentle descending notes.

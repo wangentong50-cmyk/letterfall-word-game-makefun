@@ -1,7 +1,9 @@
 // The falling-letter board: 8 columns of tiles that rain from the top and stack.
 // A tile is { id, letter, value, col, slot, y, state: 'falling'|'rest'|'popping',
-// popT, matched, wobble }. Resting tiles sit at slotY(slot); falling tiles animate
-// down until they land on the stack. Popping tiles play a short scale-up fade.
+// popT, matched, wobble, kind: null|'gold'|'freeze'|'wild' }.
+//   gold:   letter value x2 (stored doubled at creation), gold border + x2 badge.
+//   freeze: a valid word using one freezes the rain for a few seconds.
+//   wild:   displays ★, value 1; typing a letter with no exact tile assigns it.
 import { CFG, colX, slotY } from './config.js';
 import { letterValue } from './words.js';
 import { pickWeighted } from './rng.js';
@@ -15,12 +17,21 @@ export function createBoard(rng) {
   let spawnTimer = 0.6; // first tile comes quickly so the board is never empty
   let fallSpeed = CFG.FALL_SPEED_START;
   let spawnMs = CFG.SPAWN_MS_START;
+  let missionLetters = []; // letters of undone mission words get extra spawn weight
 
-  function makeTile(letter, col) {
-    return {
+  function rollKind() {
+    const r = rng();
+    if (r < CFG.WILD_CHANCE) return 'wild';
+    if (r < CFG.WILD_CHANCE + CFG.FREEZE_CHANCE) return 'freeze';
+    if (r < CFG.WILD_CHANCE + CFG.FREEZE_CHANCE + CFG.GOLD_CHANCE) return 'gold';
+    return null;
+  }
+
+  function makeTile(letter, col, kind = null) {
+    if (kind === 'wild') return {
       id: nextId++,
-      letter,
-      value: letterValue(letter),
+      letter: '★',
+      value: 1,
       col,
       slot: -1,
       y: CFG.BOARD_TOP - CFG.TILE - 8,
@@ -28,6 +39,21 @@ export function createBoard(rng) {
       popT: 0,
       matched: false,
       wobble: 0,
+      kind: 'wild',
+    };
+    const value = letterValue(letter) * (kind === 'gold' ? 2 : 1);
+    return {
+      id: nextId++,
+      letter,
+      value,
+      col,
+      slot: -1,
+      y: CFG.BOARD_TOP - CFG.TILE - 8,
+      state: 'falling',
+      popT: 0,
+      matched: false,
+      wobble: 0,
+      kind,
     };
   }
 
@@ -37,8 +63,16 @@ export function createBoard(rng) {
     for (let c = 0; c < CFG.COLS; c++) if (columns[c].length < CFG.MAX_STACK) roomy.push(c);
     if (roomy.length === 0) return false;
     const col = roomy[Math.floor(rng() * roomy.length)];
-    const letter = pickWeighted(rng, CFG.LETTER_WEIGHTS);
-    columns[col].push(makeTile(letter, col));
+    // Mission bias: letters of undone mission words spawn more often.
+    let weights = CFG.LETTER_WEIGHTS;
+    if (missionLetters.length > 0) {
+      weights = { ...CFG.LETTER_WEIGHTS };
+      for (const ch of missionLetters) {
+        weights[ch] = (weights[ch] || 1) * CFG.MISSION_SPAWN_BOOST;
+      }
+    }
+    const letter = pickWeighted(rng, weights);
+    columns[col].push(makeTile(letter, col, rollKind()));
     return true;
   }
 
@@ -64,8 +98,11 @@ export function createBoard(rng) {
     }
   }
 
-  function update(dt, frozen) {
-    if (!frozen) {
+  // frozen: screenshot mode — nothing moves at all.
+  // rainPaused: freeze-tile effect — no spawning, no falling, but popping,
+  // particles and floating text keep animating.
+  function update(dt, frozen, rainPaused = false) {
+    if (!frozen && !rainPaused) {
       spawnTimer -= dt;
       if (spawnTimer <= 0) {
         spawnTile();
@@ -77,7 +114,7 @@ export function createBoard(rng) {
       for (let i = 0; i < colTiles.length; i++) {
         const t = colTiles[i];
         if (t.state === 'falling') {
-          if (frozen) continue;
+          if (frozen || rainPaused) continue;
           t.y += fallSpeed * dt;
           const target = slotY(i);
           if (t.y >= target) landTile(t);
@@ -164,6 +201,58 @@ export function createBoard(rng) {
       return falling;
     },
 
+    /** First unmatched wild tile (resting first, else falling), or null. */
+    findWild() {
+      let falling = null;
+      for (const c of columns) {
+        for (const t of c) {
+          if (t.state === 'popping' || t.matched || t.kind !== 'wild') continue;
+          if (t.state === 'rest') return t;
+          if (!falling) falling = t;
+        }
+      }
+      return falling;
+    },
+
+    /** Letters of undone mission words, for the spawn bias. */
+    setMissionLetters(letters) {
+      missionLetters = letters.slice();
+    },
+
+    /**
+     * Shuffle the LETTERS of resting tiles among themselves. Kinds stay with
+     * their tiles and values are recomputed (gold doubles, wild resets to ★).
+     * The in-progress word must already be cleared by the caller.
+     */
+    shuffleResting() {
+      const rest = [];
+      for (const c of columns) {
+        for (const t of c) {
+          if (t.state !== 'rest') continue;
+          if (t.kind === 'wild') {
+            // An assigned wild tile goes back to ★; it never enters the pool.
+            t.letter = '★';
+            t.value = 1;
+            t.matched = false;
+          } else {
+            rest.push(t);
+          }
+        }
+      }
+      const letters = rest.map((t) => t.letter);
+      // Fisher-Yates with the game RNG.
+      for (let i = letters.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [letters[i], letters[j]] = [letters[j], letters[i]];
+      }
+      rest.forEach((t, i) => {
+        t.letter = letters[i];
+        t.value = letterValue(t.letter) * (t.kind === 'gold' ? 2 : 1);
+        t.matched = false;
+      });
+      return rest.length;
+    },
+
     /** Pop the given tiles: burst particles + floating text, then remove them. */
     popTiles(tiles, floatText, floatColor) {
       const clearedCols = new Set();
@@ -202,14 +291,17 @@ export function createBoard(rng) {
       return null;
     },
 
-    /** Deterministic placement for screenshot scenes: tiles per column, bottom-up. */
+    /** Deterministic placement for screenshot scenes: tiles per column, bottom-up.
+     * Each entry is a letter string, or {letter, kind} for a special tile. */
     placeTiles(layout) {
       for (let c = 0; c < CFG.COLS; c++) columns[c].length = 0;
       particles.length = 0;
       floats.length = 0;
       layout.forEach((letters, c) => {
-        letters.forEach((letter, slot) => {
-          const t = makeTile(letter, c);
+        letters.forEach((entry, slot) => {
+          const letter = typeof entry === 'string' ? entry : entry.letter;
+          const kind = typeof entry === 'string' ? null : (entry.kind || null);
+          const t = makeTile(letter, c, kind);
           t.state = 'rest';
           t.slot = slot;
           t.y = slotY(slot);

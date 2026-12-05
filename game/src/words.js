@@ -685,6 +685,26 @@ function buildWords() {
 export const WORDS = buildWords();
 export const WORD_SET = new Set(WORDS);
 
+// Curated thematic mission words (4-7 letters). Only words the dictionary
+// actually accepts survive the filter, so missions are always formable.
+export const MISSION_WORDS = [
+  'RAIN', 'STORM', 'GARDEN', 'LETTER', 'FALL', 'CLOUD', 'LIGHT', 'GOLD',
+  'RAINBOW', 'THUNDER', 'LANTERN', 'CRYSTAL', 'DIAMOND', 'EMERALD', 'FEATHER',
+  'JOURNEY', 'KITCHEN', 'LIBRARY', 'MORNING', 'PICTURE', 'SCIENCE', 'TEACHER',
+  'UNICORN', 'VILLAGE', 'WEEKEND', 'WELCOME', 'YELLOW', 'WINTER', 'SUMMER',
+  'SPRING', 'AUTUMN', 'SEASON', 'WEATHER', 'CASTLE', 'DRAGON', 'FLOWER',
+  'HARBOR', 'ISLAND', 'JUNGLE', 'KITTEN', 'LADDER', 'MARBLE', 'MEADOW',
+  'MOONLIT', 'OCEAN', 'PALACE', 'PLANET', 'ROCKET', 'SILVER', 'SUNSET',
+  'TREASURE', 'VALLEY', 'WINDOW', 'WIZARD', 'MONKEY', 'NOODLE', 'ORANGE',
+  'PENCIL', 'RABBIT', 'ROBOT', 'SCHOOL', 'SPIDER', 'TIGER', 'TURTLE',
+  'VIOLIN', 'WAGON', 'FROZEN', 'GOLDEN', 'HIDDEN', 'LEMON', 'MANGO',
+  'BREEZE', 'SHOWER', 'NIGHT', 'BRIGHT', 'WONDER', 'MAGIC', 'BANANA',
+  'CHERRY', 'COOKIE', 'DOLPHIN', 'ANCHOR', 'BALLOON', 'BRIDGE', 'CANDLE',
+  'DESERT', 'EAGLE', 'FALCON', 'HAMMER', 'IGUANA', 'JAGUAR', 'KOALA',
+  'LEOPARD', 'MITTEN', 'NAPKIN', 'ONION', 'OYSTER', 'PEPPER', 'RAVEN',
+  'SALMON', 'TOMATO', 'VELVET', 'WALNUT', 'YACHT', 'ZEBRA', 'ZIPPER',
+].filter((w) => WORD_SET.has(w.toLowerCase()));
+
 export function isWord(word) {
   return word.length >= CFG.MIN_WORD && WORD_SET.has(word.toLowerCase());
 }
