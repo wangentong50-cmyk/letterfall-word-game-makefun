@@ -1,14 +1,14 @@
 // The screenshot scenes behind ?shot=title|play|combo|finish.
 // Each one builds a REAL game state through the actual game code (never fake
-// drawing): a fresh game is started, tiles are placed with a seeded RNG, words are
-// typed through the real input path, and the state is then frozen so the frame the
-// screenshot catches is exactly the staged moment.
+// drawing): a fresh game is started, tiles are placed with a seeded RNG, letters
+// are caught through the real input path, and the state is then frozen so the
+// frame the screenshot catches is exactly the staged moment.
 import { CFG } from './config.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './game.js';
 import { pickWeighted } from './rng.js';
 
 // A full-ish mid-game board, deterministic for a seed, with the letters of `word`
-// guaranteed to be present (top of columns 0..n-1) so it can be half-typed.
+// guaranteed to be present (top of columns 0..n-1) so it can be half-caught.
 function seededLayout(game, word) {
   const rng = game.rng;
   const layout = [];
@@ -46,7 +46,7 @@ function popOneTile(game, col, slot) {
   }
 }
 
-function setStats(game, { score, combo, level, timeLeft, wordsFound, words }) {
+function setStats(game, { score, combo, level, timeLeft, wordsFound, words, lives }) {
   const s = game.state;
   if (score !== undefined) s.score = score;
   if (combo !== undefined) { s.combo = combo; s.bestCombo = Math.max(s.bestCombo, combo); }
@@ -54,24 +54,15 @@ function setStats(game, { score, combo, level, timeLeft, wordsFound, words }) {
   if (timeLeft !== undefined) s.timeLeft = timeLeft;
   if (wordsFound !== undefined) s.wordsFound = wordsFound;
   if (words) s.words = words;
+  if (lives !== undefined) s.lives = lives;
 }
 
-/** Set missions state for a scene: [word, done] pairs + total completed. */
-function setMissions(game, list, totalDone) {
+/** Set the target word for a scene (and the spawn bias for its letters). */
+function setTarget(game, word) {
   const s = game.state;
-  s.missions = list.map(([word, done]) => ({ word, done }));
-  s.missionsDone = totalDone;
-}
-
-/** Give resting tiles special kinds: [[col, slot, kind], ...]. Gold doubles value. */
-function markKinds(game, specs) {
-  for (const [col, slot, kind] of specs) {
-    const t = game.board.columns[col]?.[slot];
-    if (!t || t.state !== 'rest') continue;
-    t.kind = kind;
-    if (kind === 'gold') t.value *= 2;
-    if (kind === 'wild') { t.letter = '★'; t.value = 1; }
-  }
+  s.target = word;
+  s.targetProgress = 0;
+  game.board.setTargetLetters(word.split(''));
 }
 
 /** Set `game` to the named scene and return the screen to draw and the best score. */
@@ -80,34 +71,32 @@ export function stageShot(name, game) {
   if (name === 'play') {
     game.start();
     game.board.placeTiles(seededLayout(game, 'GARDEN'));
-    setStats(game, {
-      score: 340, combo: 2, level: 2, timeLeft: 72, wordsFound: 5,
-      words: [{ word: 'RAIN', points: 84 }, { word: 'GOLD', points: 96 }, { word: 'SUN', points: 42 }],
-    });
-    // Missions panel: 1 of 3 done (RAIN); GARDEN is the open target being typed.
-    setMissions(game, [['RAIN', true], ['GARDEN', false], ['LIGHT', false]], 1);
-    // A gold tile and a freeze tile visible on the board.
-    markKinds(game, [[7, 0, 'gold'], [6, 0, 'freeze']]);
-    // Half-type GARDEN: five letters lit, one tile mid-pop beside them.
-    for (const ch of 'GARDE') game.typeLetter(ch);
+    setTarget(game, 'GARDEN');
+    // Half-catch GARDEN through the real path: three letters lit green, the
+    // next one (D) pulsing gold, one tile mid-pop beside them.
+    for (const ch of 'GAR') game.typeLetter(ch);
     popOneTile(game, 6, 1);
+    setStats(game, {
+      score: 340, combo: 3, level: 2, timeLeft: 72, wordsFound: 5,
+      words: [{ word: 'RAIN', points: 84 }, { word: 'GOLD', points: 96 }, { word: 'SUN', points: 42 }],
+      lives: 3,
+    });
     freeze(game);
     return { screen: SCREEN_PLAY, best: 340 };
   }
   if (name === 'combo') {
     game.start();
     game.board.placeTiles(seededLayout(game, 'RAINBOW'));
-    setStats(game, {
-      score: 1250, combo: 5, level: 3, timeLeft: 54, wordsFound: 11,
-      words: [{ word: 'RAINBOW', points: 260 }, { word: 'GARDEN', points: 148 }, { word: 'LIGHT', points: 132 }],
-    });
-    // FEVER scene: combo x5, fever timer running, missions 2 of 3 done.
-    game.state.feverT = 6.4;
-    game.state.bestCombo = 5;
-    setMissions(game, [['GARDEN', true], ['RAINBOW', true], ['LIGHT', false]], 2);
-    markKinds(game, [[7, 0, 'gold']]);
+    setTarget(game, 'RAINBOW');
+    // RAIN caught, combo x6, one life already lost to an overflow.
     for (const ch of 'RAIN') game.typeLetter(ch);
-    game.setBanner('FEVER TIME!', 'every word scores double!', '#ffd166', 1.6);
+    setStats(game, {
+      score: 1250, combo: 6, level: 3, timeLeft: 54, wordsFound: 11,
+      words: [{ word: 'RAINBOW', points: 260 }, { word: 'GARDEN', points: 148 }, { word: 'LIGHT', points: 132 }],
+      lives: 2,
+    });
+    game.state.bestCombo = 6;
+    game.setBanner('COMBO x6!', 'RAINBOW  +260', '#7ef0c1', 1.6);
     popOneTile(game, 5, 2);
     popOneTile(game, 7, 1);
     game.board.floats.push({ x: CFG.W / 2, y: 440, text: '+260', life: 1.1, color: '#7ef0c1', size: 34 });
@@ -117,17 +106,18 @@ export function stageShot(name, game) {
   if (name === 'finish') {
     game.start();
     game.board.placeTiles(seededLayout(game, 'LETTER'));
+    setTarget(game, 'LETTER');
     setStats(game, {
-      score: 1840, combo: 1, level: 4, timeLeft: 0, wordsFound: 23,
+      score: 1840, combo: 1, level: 4, timeLeft: 37, wordsFound: 23,
       words: [{ word: 'RAINBOW', points: 260 }, { word: 'GARDEN', points: 148 }],
+      lives: 0,
     });
     const s = game.state;
     s.longestWord = 'RAINBOW';
     s.bestWord = 'RAINBOW';
     s.bestWordPoints = 260;
     s.bestCombo = 5;
-    s.missionsDone = 7;
-    s.overReason = 'time';
+    s.overReason = 'lives';
     s.screen = SCREEN_OVER;
     freeze(game);
     return { screen: SCREEN_OVER, best: 1840 };

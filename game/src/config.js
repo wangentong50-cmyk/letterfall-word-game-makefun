@@ -13,49 +13,41 @@ export const CFG = {
   DANGER_Y: 170,
 
   // Rain
-  SPAWN_MS_START: 1150,
+  SPAWN_MS_START: 2000, // one tile every 2 s at level 1: a weak player must
+  // be able to keep up by catching alone, so the rain starts slow and only
+  // speeds up as words are completed (per-level factor below).
   SPAWN_MS_MIN: 480,
   SPAWN_MS_FACTOR: 0.92, // per level
-  FALL_SPEED_START: 95, // px / s
+  FALL_SPEED_START: 80, // px / s
   FALL_SPEED_PER_LEVEL: 14,
-  MAX_STACK: 7, // a column that reaches this many tiles ends the game
+  MAX_STACK: 7, // a column that reaches this many tiles costs a life
 
-  // Rules
+  // Rules (R3 "SPELL CHASE": catch the target word's letters, in order)
   ROUND_SECONDS: 120,
-  MIN_WORD: 3,
-  WORDS_PER_LEVEL: 6,
-  COMBO_WINDOW_MS: 6000,
+  MIN_WORD: 3, // dictionary words are 3+ letters (words.js isWord uses this)
+  LIVES: 3, // hearts; a column overflow costs 1 life instead of ending the game
+  OVERFLOW_PAUSE_S: 1, // rain freezes this long after an overflow
+  COMBO_WINDOW_MS: 6000, // a catch within this window of the last one raises combo
   COLUMN_CLEAR_BONUS: 100,
   MAX_COMBO: 8,
-
-  // Missions: each level has 3 target words; completing one pays a bonus,
-  // completing all three levels up immediately (+500).
-  MISSIONS_PER_LEVEL: 3,
-  MISSION_BONUS: 150,
-  MISSION_ALL_BONUS: 500,
-  // Spawn bias: letters of undone mission words get this extra weight.
-  MISSION_SPAWN_BOOST: 3,
-
-  // Special tiles (assigned in board.spawnTile; kinds only decorate letters).
-  GOLD_CHANCE: 0.06, // letter value x2
-  FREEZE_CHANCE: 0.04, // word using one freezes the rain
-  WILD_CHANCE: 0.025, // displays ★, becomes any typed letter
-  FREEZE_SECONDS: 5,
-
-  // Fever: combo >= 5 starts an 8 s window where word points are x2.
-  FEVER_COMBO: 5,
-  FEVER_SECONDS: 8,
-
-  // Danger clear: emptying a column that was at MAX_STACK-1 or taller.
-  DANGER_CLEAR_BONUS: 250,
-
-  // Shuffle: re-deal resting letters, once per level.
-  SHUFFLES_PER_LEVEL: 1,
+  // Target words: start at 3 letters, +1 every 2 words completed, cap 7.
+  TARGET_LEN_START: 3,
+  TARGET_LEN_MAX: 7,
+  TARGET_LEN_EVERY: 2,
+  // Completing a target word pays word value x10 + a level bonus.
+  WORD_BONUS_MULT: 10,
+  LEVEL_BONUS: 25,
+  // Level up every 3 words completed: the rain falls faster.
+  LEVEL_WORDS: 3,
+  // Spawn bias: letters of the target word's remaining letters get extra weight.
+  TARGET_SPAWN_BOOST: 5,
+  // And every Nth spawn is FORCED to be the next needed letter when it is not
+  // already on the board, so the player is never stuck waiting on one letter.
+  FORCED_LETTER_EVERY: 2,
 
   // Right margin panel (board ends at x=939; free space x 955..1264).
   PANEL_X: 955,
   PANEL_W: 309,
-  SHUFFLE_BTN: { x: 955, y: 352, w: 309, h: 48 },
 
   // Letter values (Scrabble-like: rare letters are worth more)
   LETTER_VALUES: {
@@ -67,9 +59,6 @@ export const CFG = {
     A: 9, B: 2, C: 2, D: 4, E: 12, F: 2, G: 3, H: 2, I: 9, J: 1, K: 1, L: 4, M: 2,
     N: 6, O: 8, P: 2, Q: 1, R: 6, S: 4, T: 6, U: 4, V: 2, W: 2, X: 1, Y: 2, Z: 1,
   },
-
-  // Length bonus multiplier by word length
-  LENGTH_BONUS: { 3: 1, 4: 1.5, 5: 2, 6: 2.5, 7: 3 },
 
   // Colours
   COLORS: {

@@ -7,8 +7,8 @@
 // for a screenshot.
 import { CFG } from './config.js';
 import { makeRng } from './rng.js';
-import { createGame, EVENT_COLUMN_CLEAR, EVENT_FEVER, EVENT_FREEZE, EVENT_INVALID, EVENT_LEVEL, EVENT_MISSION, EVENT_OVER, EVENT_TICK, EVENT_VALID, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './game.js';
-import { ACTION_BACKSPACE, ACTION_CLEAR, ACTION_CONFIRM, ACTION_MUTE, ACTION_SHUFFLE, ACTION_SUBMIT, createInput } from './input.js';
+import { createGame, EVENT_COLUMN_CLEAR, EVENT_INVALID, EVENT_LEVEL, EVENT_LIFE_LOST, EVENT_OVER, EVENT_TICK, EVENT_VALID, EVENT_WORD, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './game.js';
+import { ACTION_CONFIRM, ACTION_MUTE, createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createRenderer } from './render.js';
 import { stageShot } from './shots.js';
@@ -74,7 +74,7 @@ function runGame() {
     audio.unlock();
     game.start();
     screen = SCREEN_PLAY;
-    announce('Playing. Type letters to build a word, Enter submits it.');
+    announce('Playing. Type the letters of the target word, in order.');
   }
 
   function endGame() {
@@ -86,6 +86,24 @@ function runGame() {
       saveBest(best);
     }
     announce(`Game over. Score ${game.state.score}. Best ${best}.`);
+  }
+
+  /** One typed/clicked letter: catch, buzz, or (letter not on the board) nothing. */
+  function playLetter(ch) {
+    const events = game.typeLetter(ch);
+    if (events & EVENT_VALID) {
+      audio.key();
+      if (events & EVENT_WORD) {
+        audio.chime(game.state.words[0]?.word.length ?? 3);
+        audio.fanfare();
+        announce(`Word complete! Score ${game.state.score}.`);
+      }
+      if (events & EVENT_COLUMN_CLEAR) audio.fanfare();
+      if (events & EVENT_LEVEL) audio.levelUp();
+    } else if (events & EVENT_INVALID) {
+      audio.buzz();
+      announce('Wrong letter — combo reset.');
+    }
   }
 
   function handleInput() {
@@ -100,9 +118,7 @@ function runGame() {
     }
     // Playing.
     const letters = input.takeLetters();
-    for (const ch of letters) {
-      if (game.typeLetter(ch)) audio.key();
-    }
+    for (const ch of letters) playLetter(ch);
     const click = input.takeClick();
     if (click) {
       // Convert CSS pixels to logical playfield coordinates.
@@ -112,52 +128,8 @@ function runGame() {
       const oy = (rect.height - CFG.H * scale) / 2;
       const lx = (click.x - ox) / scale;
       const ly = (click.y - oy) / scale;
-      const btn = CFG.SHUFFLE_BTN;
-      if (lx >= btn.x && lx <= btn.x + btn.w && ly >= btn.y && ly <= btn.y + btn.h) {
-        if (game.shuffle()) audio.shuffle();
-      } else {
-        const tile = game.board.tileAt(lx, ly);
-        if (tile && !tile.matched && tile.state !== 'popping') {
-          if (tile.kind === 'wild' && tile.letter === '★') {
-            // Clicking a wild tile never consumes it — show the hint instead.
-            game.hintWild(tile);
-          } else if (game.typeLetter(tile.letter)) {
-            audio.key();
-          }
-        }
-      }
-    }
-    if (actions & ACTION_BACKSPACE) game.backspace();
-    if (actions & ACTION_CLEAR) game.clearWord();
-    // S shuffles when it cannot be typed as a letter (no S tile on the board);
-    // otherwise it types the letter S — otherwise words starting with S, like
-    // the STORM mission, could never be typed. The shuffle button always shuffles.
-    if (actions & ACTION_SHUFFLE) {
-      if (game.state.word.length > 0) {
-        // Mid-word, S is a letter (no tile: typeLetter gives the soft shake cue).
-        if (game.typeLetter('S')) audio.key();
-      } else if (game.board.findTile('S') || game.board.findWild()) {
-        if (game.typeLetter('S')) audio.key();
-      } else if (game.shuffle()) {
-        audio.shuffle();
-      }
-    }
-    if (actions & ACTION_SUBMIT) {
-      const nowMs = performance.now();
-      const events = game.submitWord(nowMs);
-      if (events & EVENT_VALID) {
-        audio.chime(game.state.words[0]?.word.length ?? 3);
-        audio.pop();
-        announce(`Word accepted. Score ${game.state.score}.`);
-        if (events & EVENT_MISSION) audio.mission();
-        if (events & EVENT_FREEZE) audio.freeze();
-        if (events & EVENT_FEVER) audio.fever();
-        if (events & EVENT_COLUMN_CLEAR) audio.fanfare();
-        if (events & EVENT_LEVEL) audio.levelUp();
-      } else if (events & EVENT_INVALID) {
-        audio.buzz();
-        announce('Not a word. Try again.');
-      }
+      const tile = game.board.tileAt(lx, ly);
+      if (tile && tile.state !== 'popping') playLetter(tile.letter);
     }
   }
 
@@ -170,6 +142,7 @@ function runGame() {
       const events = game.step(STEP, performance.now());
       accumulator -= STEP;
       if (events & EVENT_TICK) audio.tick();
+      if (events & EVENT_LIFE_LOST) audio.buzz();
       if (events & EVENT_OVER) {
         endGame();
         break;

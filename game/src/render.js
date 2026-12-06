@@ -1,10 +1,9 @@
 // Drawing only: the game state in, pixels out. The 1280x720 playfield is scaled to
 // fit the window and centred. Night-sky backdrop with stars, drifting clouds and rain
-// streaks; glossy rounded letter tiles; glow on matched tiles; particle bursts;
-// floating score text; HUD, word bar, banners, title and game-over panels.
+// streaks; glossy rounded letter tiles; glow on the next target letter; particle
+// bursts; floating score text; HUD, target display, banners, title and game-over panels.
 import { CFG, colX, slotY } from './config.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './game.js';
-import { letterValue } from './words.js';
 import { makeRng } from './rng.js';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -136,16 +135,6 @@ export function createRenderer(canvas) {
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    if (t.matched) {
-      ctx.shadowColor = CFG.COLORS.matchedGlow;
-      ctx.shadowBlur = 22;
-    } else if (t.kind === 'gold') {
-      ctx.shadowColor = '#ffd700';
-      ctx.shadowBlur = 14;
-    } else if (t.kind === 'wild') {
-      ctx.shadowColor = '#b388ff';
-      ctx.shadowBlur = 12;
-    }
     const g = ctx.createLinearGradient(x, y, x, y + CFG.TILE);
     g.addColorStop(0, c1);
     g.addColorStop(1, c2);
@@ -157,33 +146,13 @@ export function createRenderer(canvas) {
     ctx.fillStyle = 'rgba(255,255,255,0.28)';
     roundRect(ctx, cx - w / 2 + 4, cy - h / 2 + 4, w - 8, h * 0.32, 9 * scale);
     ctx.fill();
-    // Freeze tiles get an icy tint.
-    if (t.kind === 'freeze') {
-      ctx.fillStyle = 'rgba(120,200,255,0.38)';
-      roundRect(ctx, cx - w / 2, cy - h / 2, w, h, 13 * scale);
-      ctx.fill();
-    }
-    // Border: gold when matched, special-kind colours otherwise.
-    ctx.lineWidth = t.matched ? 4 : 2;
-    ctx.strokeStyle = t.matched
-      ? CFG.COLORS.matchedGlow
-      : t.kind === 'gold' ? '#ffd700'
-      : t.kind === 'freeze' ? '#8fd4ff'
-      : t.kind === 'wild' ? '#c9a7ff'
-      : 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
     roundRect(ctx, cx - w / 2, cy - h / 2, w, h, 13 * scale);
     ctx.stroke();
     // Letter + value.
     text(t.letter, cx, cy + 15, 36, '#ffffff', 'center', 800);
     text(String(t.value), cx + w / 2 - 9, cy + h / 2 - 7, 13, 'rgba(255,255,255,0.85)', 'right', 700);
-    // Kind badges (top corners).
-    if (t.kind === 'gold') {
-      text('x2', cx + w / 2 - 8, cy - h / 2 + 17, 14, '#ffe066', 'right', 900);
-    } else if (t.kind === 'freeze') {
-      text('❄', cx + w / 2 - 8, cy - h / 2 + 18, 16, '#cfeaff', 'right', 900);
-    } else if (t.kind === 'wild' && t.letter !== '★') {
-      text('★', cx + w / 2 - 8, cy - h / 2 + 17, 14, '#e6d4ff', 'right', 900);
-    }
     // White flash while popping.
     if (flash > 0) {
       ctx.fillStyle = `rgba(255,255,255,${flash})`;
@@ -209,7 +178,7 @@ export function createRenderer(canvas) {
       ctx.lineTo(x, CFG.BOARD_BOTTOM + 6);
       ctx.stroke();
     }
-    // Danger line.
+    // Danger line: a column reaching it costs a life.
     const danger = state.board.maxStack() >= CFG.MAX_STACK - 1;
     ctx.strokeStyle = danger ? C.danger : C.dangerLine;
     ctx.lineWidth = danger ? 4 : 2;
@@ -230,110 +199,113 @@ export function createRenderer(canvas) {
   function drawHud(state, now) {
     const C = CFG.COLORS;
     ctx.fillStyle = C.hudBg;
-    roundRect(ctx, 16, 12, CFG.W - 32, 84, 16);
+    roundRect(ctx, 16, 12, CFG.W - 32, 52, 14);
     ctx.fill();
     const lowTime = state.timeLeft <= 15 && state.screen === SCREEN_PLAY;
-    text('SCORE', 44, 40, 15, C.hudDim, 'left', 800);
-    text(String(state.score), 44, 74, 32, C.hudText, 'left', 800);
-    text('COMBO', 268, 40, 15, C.hudDim, 'left', 800);
+    text('SCORE', 44, 30, 12, C.hudDim, 'left', 800);
+    text(String(state.score), 44, 56, 26, C.hudText, 'left', 800);
+    text('COMBO', 220, 30, 12, C.hudDim, 'left', 800);
     const comboColor = state.combo >= 3 ? '#7ef0c1' : state.combo >= 2 ? C.accent : C.hudText;
-    text(`x${state.combo}`, 268, 74, 32, comboColor, 'left', 800);
+    text(`x${state.combo}`, 220, 56, 26, comboColor, 'left', 800);
     // Combo countdown meter: time left in the 6 s combo window (full when frozen).
     if (state.combo > 1) {
       const frac = state.frozen
         ? 1
-        : Math.max(0, Math.min(1, 1 - (now - state.lastValidAt) / CFG.COMBO_WINDOW_MS));
+        : Math.max(0, Math.min(1, 1 - (now - state.lastCaughtAt) / CFG.COMBO_WINDOW_MS));
       ctx.fillStyle = 'rgba(255,255,255,0.18)';
-      roundRect(ctx, 268, 82, 120, 5, 2.5);
+      roundRect(ctx, 220, 60, 100, 4, 2);
       ctx.fill();
       ctx.fillStyle = comboColor;
-      roundRect(ctx, 268, 82, 120 * frac, 5, 2.5);
+      roundRect(ctx, 220, 60, 100 * frac, 4, 2);
       ctx.fill();
     }
-    text('TIME', 470, 40, 15, C.hudDim, 'left', 800);
-    text(fmtTime(state.timeLeft), 470, 74, 32, lowTime ? C.danger : C.hudText, 'left', 800);
-    text('LEVEL', 660, 40, 15, C.hudDim, 'left', 800);
-    text(String(state.level), 660, 74, 32, C.hudText, 'left', 800);
-    text('WORDS', 800, 40, 15, C.hudDim, 'left', 800);
-    text(String(state.wordsFound), 800, 74, 32, C.hudText, 'left', 800);
-    // FEVER badge + countdown bar while fever is active. It sits at the right
-    // end of the HUD, where LAST WORDS normally lives — the recent-words block
-    // is hidden during fever so the two can never overlap.
-    if (state.feverT > 0) {
-      const pulse = 0.85 + 0.15 * Math.sin(now / 160);
-      ctx.save();
-      ctx.globalAlpha = pulse;
-      ctx.fillStyle = '#ffd166';
-      roundRect(ctx, 1090, 28, 146, 44, 10);
-      ctx.fill();
-      ctx.restore();
-      text('FEVER x2', 1163, 56, 20, '#3a2a00', 'center', 900);
-      const frac = Math.max(0, Math.min(1, state.feverT / CFG.FEVER_SECONDS));
-      ctx.fillStyle = 'rgba(58,42,0,0.35)';
-      roundRect(ctx, 1100, 64, 126, 4, 2);
-      ctx.fill();
-      ctx.fillStyle = '#3a2a00';
-      roundRect(ctx, 1100, 64, 126 * frac, 4, 2);
-      ctx.fill();
-    }
-    // Recent words, right side (hidden while the FEVER badge is there).
+    text('TIME', 380, 30, 12, C.hudDim, 'left', 800);
+    text(fmtTime(state.timeLeft), 380, 56, 26, lowTime ? C.danger : C.hudText, 'left', 800);
+    text('LEVEL', 540, 30, 12, C.hudDim, 'left', 800);
+    text(String(state.level), 540, 56, 26, C.hudText, 'left', 800);
+    text('WORDS', 680, 30, 12, C.hudDim, 'left', 800);
+    text(String(state.wordsFound), 680, 56, 26, C.hudText, 'left', 800);
+    text('LIVES', 800, 30, 12, C.hudDim, 'left', 800);
+    const hearts = '♥'.repeat(Math.max(0, state.lives)) + '♡'.repeat(Math.max(0, CFG.LIVES - state.lives));
+    text(hearts, 800, 56, 26, '#ff5d73', 'left', 800);
+    // Recent words, right side of the HUD.
     const recent = state.words.slice(0, 3).map((w) => w.word).join('  ·  ');
-    if (recent && state.feverT <= 0) {
-      text('LAST WORDS', 1236, 40, 15, C.hudDim, 'right', 800);
-      text(recent, 1236, 74, 24, C.accent2, 'right', 700);
+    if (recent) {
+      text('LAST WORDS', 1236, 30, 12, C.hudDim, 'right', 800);
+      text(recent, 1236, 56, 20, C.accent2, 'right', 700);
     }
   }
 
-  // Right margin: missions checklist, freeze countdown, shuffle button.
+  // The big target word: caught letters green, the next letter pulsing gold.
+  function drawTarget(state, now) {
+    const C = CFG.COLORS;
+    const y0 = 72;
+    const h = 46;
+    ctx.fillStyle = 'rgba(8,10,32,0.60)';
+    roundRect(ctx, CFG.BOARD_X0 - 16, y0, CFG.COLS * (CFG.TILE + CFG.GAP) - CFG.GAP + 32, h, 12);
+    ctx.fill();
+    const word = state.target || '';
+    if (!word) return;
+    text('TARGET', CFG.BOARD_X0 - 2, y0 + 30, 15, C.hudDim, 'left', 900);
+    const bw = 38;
+    const gap = 8;
+    const total = word.length * bw + (word.length - 1) * gap;
+    let x = CFG.W / 2 - total / 2;
+    const pulse = 0.7 + 0.3 * Math.sin(now / 200);
+    for (let i = 0; i < word.length; i++) {
+      const caught = i < state.targetProgress;
+      const next = i === state.targetProgress;
+      ctx.save();
+      if (next) {
+        ctx.shadowColor = '#ffd166';
+        ctx.shadowBlur = 16 * pulse;
+      }
+      ctx.fillStyle = caught ? '#2fae8f' : next ? '#e0b93a' : 'rgba(255,255,255,0.14)';
+      roundRect(ctx, x, y0 + 4, bw, bw, 9);
+      ctx.fill();
+      ctx.restore();
+      ctx.lineWidth = next ? 3 : 1.5;
+      ctx.strokeStyle = next ? '#ffd166' : caught ? '#7ef0c1' : 'rgba(255,255,255,0.25)';
+      roundRect(ctx, x, y0 + 4, bw, bw, 9);
+      ctx.stroke();
+      text(word[i], x + bw / 2, y0 + 33, 26, caught || next ? '#ffffff' : 'rgba(238,242,255,0.55)', 'center', 800);
+      x += bw + gap;
+    }
+    text(`${state.targetProgress}/${word.length}`, CFG.BOARD_X0 + CFG.COLS * (CFG.TILE + CFG.GAP) + 2, y0 + 30, 15, C.hudDim, 'right', 800);
+  }
+
+  // Right margin: words caught so far, newest first.
   function drawSidePanel(state) {
     const C = CFG.COLORS;
     const x = CFG.PANEL_X;
     const w = CFG.PANEL_W;
+    const h = Math.min(168 + Math.max(0, state.words.length - 4) * 30, 430);
     ctx.fillStyle = 'rgba(8,10,32,0.55)';
-    roundRect(ctx, x, 128, w, 168, 16);
+    roundRect(ctx, x, 128, w, h, 16);
     ctx.fill();
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = 'rgba(255,209,102,0.35)';
-    roundRect(ctx, x, 128, w, 168, 16);
+    roundRect(ctx, x, 128, w, h, 16);
     ctx.stroke();
-    text('MISSIONS', x + 18, 158, 18, C.accent, 'left', 900);
-    text(`${state.missions.filter((m) => m.done).length}/3`, x + w - 18, 158, 18, C.accent2, 'right', 800);
-    let my = 192;
-    for (const m of state.missions) {
-      if (m.done) {
-        text('✓', x + 18, my, 22, '#7ef0c1', 'left', 900);
-        text(m.word, x + 48, my, 22, '#7ef0c1', 'left', 800);
-      } else {
-        text('○', x + 18, my, 22, C.hudDim, 'left', 800);
-        text(m.word, x + 48, my, 22, '#eef2ff', 'left', 800);
+    text('WORDS CAUGHT', x + 18, 158, 18, C.accent, 'left', 900);
+    text(String(state.wordsFound), x + w - 18, 158, 18, C.accent2, 'right', 800);
+    if (state.words.length === 0) {
+      text('Catch a word to see it here.', x + 18, 196, 16, C.hudDim, 'left', 600);
+      text('Type the next letter of the', x + 18, 222, 16, C.hudDim, 'left', 600);
+      text('target word — or click its tile.', x + 18, 248, 16, C.hudDim, 'left', 600);
+    } else {
+      let my = 192;
+      for (const entry of state.words.slice(0, 8)) {
+        text('✓', x + 18, my, 20, '#7ef0c1', 'left', 900);
+        text(entry.word, x + 48, my, 20, '#eef2ff', 'left', 800);
+        text(`+${entry.points}`, x + w - 18, my, 18, C.accent2, 'right', 700);
+        my += 30;
       }
-      my += 32;
     }
-    text('All 3 = LEVEL UP +500', x + 18, 284, 14, C.hudDim, 'left', 600);
-    // Freeze countdown pill while the rain is stopped.
-    if (state.freezeT > 0) {
-      const secs = Math.ceil(state.freezeT);
-      ctx.fillStyle = 'rgba(120,190,255,0.28)';
-      roundRect(ctx, x, 308, w, 34, 10);
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = '#8fd4ff';
-      roundRect(ctx, x, 308, w, 34, 10);
-      ctx.stroke();
-      text(`❄ FROZEN  ${secs}s`, x + w / 2, 332, 19, '#dff2ff', 'center', 900);
+    if (state.bestWord) {
+      text('BEST WORD', x + 18, 128 + h - 26, 14, C.hudDim, 'left', 800);
+      text(`${state.bestWord}  +${state.bestWordPoints}`, x + w - 18, 128 + h - 26, 16, C.accent2, 'right', 800);
     }
-    // Shuffle button (clickable; rect defined in CFG.SHUFFLE_BTN).
-    const btn = CFG.SHUFFLE_BTN;
-    const left = state.shufflesLeft;
-    ctx.fillStyle = left > 0 ? 'rgba(126,240,193,0.22)' : 'rgba(255,255,255,0.07)';
-    roundRect(ctx, btn.x, btn.y, btn.w, btn.h, 12);
-    ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = left > 0 ? '#7ef0c1' : 'rgba(255,255,255,0.25)';
-    roundRect(ctx, btn.x, btn.y, btn.w, btn.h, 12);
-    ctx.stroke();
-    text('⟳  SHUFFLE  (S)', btn.x + 20, btn.y + 31, 20, left > 0 ? '#c9ffe9' : C.hudDim, 'left', 800);
-    text(left > 0 ? `x${left} left` : '0 left', btn.x + btn.w - 20, btn.y + 31, 18, left > 0 ? '#7ef0c1' : C.hudDim, 'right', 700);
   }
 
   function drawWordBar(state) {
@@ -342,22 +314,15 @@ export function createRenderer(canvas) {
     ctx.fillStyle = C.wordBarBg;
     roundRect(ctx, 16, y0, CFG.W - 32, 58, 14);
     ctx.fill();
-    if (state.word) {
-      let x = 44;
-      for (const ch of state.word) {
-        text(ch, x, y0 + 40, 34, '#ffffff', 'left', 800);
-        const w = ctx.measureText(ch).width;
-        text(String(letterValue(ch)), x + w / 2 - 2, y0 + 52, 11, C.accent, 'center', 700);
-        x += w + 14;
-      }
-      // Estimate from the matched tiles' actual values (gold tiles count double).
-      const base = state.matched.reduce((s, t) => s + t.value, 0);
-      const bonus = CFG.LENGTH_BONUS[state.word.length] || 3;
-      let est = Math.round(base * bonus) * state.combo;
-      if (state.feverT > 0) est *= 2;
-      text(`= ${est} pts${state.feverT > 0 ? '  (FEVER x2)' : ''}`, x + 6, y0 + 40, 26, C.accent, 'left', 800);
+    const next = state.target && state.targetProgress < state.target.length
+      ? state.target[state.targetProgress]
+      : '';
+    if (next) {
+      text('Next letter:', 44, y0 + 38, 20, C.hudDim, 'left', 600);
+      text(next, 170, y0 + 40, 30, C.accent, 'left', 900);
+      text('— type it or click its tile. A wrong letter only resets your combo.', 205, y0 + 38, 19, '#eef2ff', 'left', 600);
     } else {
-      text('Type letters to build a word — Enter submits · Backspace deletes · Esc clears · S shuffles', 44, y0 + 38, 20, C.hudDim, 'left', 600);
+      text('Type the letters of the target word, in order — or click their tiles.', 44, y0 + 38, 20, C.hudDim, 'left', 600);
     }
     text('M mute', CFG.W - 44, y0 + 38, 15, C.hudDim, 'right', 600);
   }
@@ -422,15 +387,15 @@ export function createRenderer(canvas) {
     ctx.fillRect(0, 0, CFG.W, CFG.H);
     const x = 250, y = 96, w = 780, h = 528;
     drawPanel(x, y, w, h, 'LETTERFALL', CFG.COLORS.accent);
-    text('Letters rain from the sky — type words of 3+ letters from the', CFG.W / 2, y + 112, 23, '#eef2ff', 'center', 600);
-    text('falling tiles before the columns overflow — 120 seconds per round!', CFG.W / 2, y + 142, 23, '#eef2ff', 'center', 600);
+    text('Type the letters of the target word, in order, before the columns fill up!', CFG.W / 2, y + 112, 21, '#eef2ff', 'center', 600);
+    text('Catch every letter from the falling rain — 120 seconds per round.', CFG.W / 2, y + 142, 21, '#eef2ff', 'center', 600);
     const lines = [
-      ['Missions', 'complete the 3 target words on the right to level up.'],
-      ['★ Wild tiles', 'type any letter — they become it. Click one for a hint.'],
-      ['❄ Freeze tiles', 'use one in a word to stop the rain for 5 seconds.'],
-      ['Gold tiles', 'are worth double points — grab them while they last.'],
-      ['FEVER', 'reach combo x5 and every word scores double for 8 seconds.'],
-      ['Shuffle (S)', 'once per level, re-deal the resting letters.'],
+      ['Type or click', 'the next letter to catch its tile and score points.'],
+      ['Wrong letters', 'only reset your combo — no other penalty.'],
+      ['3 lives', 'a column reaching the top costs one life, not the game.'],
+      ['Finish a word', 'for a big bonus — targets get longer as you go.'],
+      ['Level up', 'every 3 words: the rain falls faster.'],
+      ['Combo', 'catch letters quickly to raise your multiplier to x8.'],
     ];
     let ly = y + 190;
     for (const [bold, rest] of lines) {
@@ -441,7 +406,7 @@ export function createRenderer(canvas) {
       ly += 30;
     }
     text('CONTROLS', CFG.W / 2, ly + 16, 16, CFG.COLORS.hudDim, 'center', 800);
-    text('Type letters  ·  Enter submit  ·  Backspace delete  ·  Esc clear  ·  S shuffle  ·  Click tiles', CFG.W / 2, ly + 44, 19, '#eef2ff', 'center', 600);
+    text('Type letters  ·  Click tiles  ·  M mute  ·  Enter to start', CFG.W / 2, ly + 44, 19, '#eef2ff', 'center', 600);
     if (best > 0) text(`Best score: ${best}`, CFG.W / 2, ly + 78, 20, CFG.COLORS.accent2, 'center', 800);
     const pulse = 0.75 + 0.25 * Math.sin(performance.now() / 350);
     ctx.globalAlpha = pulse;
@@ -453,12 +418,11 @@ export function createRenderer(canvas) {
     ctx.fillStyle = 'rgba(8,10,32,0.55)';
     ctx.fillRect(0, 0, CFG.W, CFG.H);
     const x = 330, y = 120, w = 620, h = 480;
-    const title = state.overReason === 'overflow' ? 'THE COLUMNS OVERFLOWED!' : "TIME'S UP!";
+    const title = state.overReason === 'lives' ? 'OUT OF LIVES!' : "TIME'S UP!";
     drawPanel(x, y, w, h, title, CFG.COLORS.danger);
     text(`FINAL SCORE  ${state.score}`, CFG.W / 2, y + 122, 30, '#ffffff', 'center', 900);
     const rows = [
-      ['Words found', String(state.wordsFound)],
-      ['Missions completed', String(state.missionsDone)],
+      ['Words completed', String(state.wordsFound)],
       ['Longest word', state.longestWord || '—'],
       ['Best word', state.bestWord ? `${state.bestWord}  (+${state.bestWordPoints})` : '—'],
       ['Best combo', `x${state.bestCombo}`],
@@ -492,24 +456,14 @@ export function createRenderer(canvas) {
     drawBoard(state);
     for (const t of state.board.allTiles()) drawTile(t, now);
     drawParticles(state.board);
-    // Freeze: ice-blue tint while the rain is stopped.
-    if (state.freezeT > 0 && screen === SCREEN_PLAY) {
-      ctx.fillStyle = 'rgba(120,190,255,0.10)';
-      ctx.fillRect(0, 0, CFG.W, CFG.H);
-    }
-    // Fever: gold vignette while word points are doubled.
-    if (state.feverT > 0 && screen === SCREEN_PLAY) {
-      const vg = ctx.createRadialGradient(
-        CFG.W / 2, CFG.H / 2, CFG.H * 0.35,
-        CFG.W / 2, CFG.H / 2, CFG.H * 0.75,
-      );
-      vg.addColorStop(0, 'rgba(255,209,102,0)');
-      vg.addColorStop(1, 'rgba(255,209,102,0.30)');
-      ctx.fillStyle = vg;
+    // Overflow: red flash while the rain is paused after a lost life.
+    if (state.overflowFlash > 0 && screen === SCREEN_PLAY) {
+      ctx.fillStyle = `rgba(255,40,60,${Math.min(0.28, state.overflowFlash * 0.4)})`;
       ctx.fillRect(0, 0, CFG.W, CFG.H);
     }
     drawHud(state, now);
     if (screen === SCREEN_PLAY) {
+      drawTarget(state, now);
       drawSidePanel(state);
       drawWordBar(state);
     }

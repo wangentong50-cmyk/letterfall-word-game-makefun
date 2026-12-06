@@ -1,12 +1,9 @@
-// Keyboard + mouse input for LETTERFALL.
-// Letters are queued as typed characters; Enter / Backspace / Escape are one-shot actions.
-// Clicking a tile appends its letter (in order), exactly like typing it.
-export const ACTION_SUBMIT = 1;
-export const ACTION_BACKSPACE = 2;
-export const ACTION_CLEAR = 4;
+// Keyboard + mouse input for LETTERFALL (R3 "SPELL CHASE").
+// Letters are queued as typed characters; Enter is a one-shot action.
+// Clicking a tile types its letter, exactly like pressing the key.
+export const ACTION_SUBMIT = 1; // Enter (also the confirm key on title / over)
 export const ACTION_CONFIRM = 8; // Enter on title / game-over screens
 export const ACTION_MUTE = 16;
-export const ACTION_SHUFFLE = 32;
 
 export function createInput(canvas) {
   let letters = ''; // queued typed letters, consumed by the game loop
@@ -18,17 +15,10 @@ export function createInput(canvas) {
     if (event.code === 'Enter') {
       if (!event.repeat) actions |= ACTION_SUBMIT | ACTION_CONFIRM;
       event.preventDefault();
-    } else if (event.code === 'Backspace') {
-      if (!event.repeat) actions |= ACTION_BACKSPACE;
-      event.preventDefault();
-    } else if (event.code === 'Escape') {
-      if (!event.repeat) actions |= ACTION_CLEAR;
-      event.preventDefault();
     } else if (event.code === 'KeyM') {
       if (!event.repeat) actions |= ACTION_MUTE;
-    } else if (event.code === 'KeyS') {
-      if (!event.repeat) actions |= ACTION_SHUFFLE;
     } else if (/^Key[A-Z]$/.test(event.code) && !event.repeat) {
+      // Every letter key types, S included — there is no shuffle shortcut.
       letters += event.code.slice(3);
       event.preventDefault();
     }
